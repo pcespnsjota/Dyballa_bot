@@ -1,0 +1,14 @@
+{
+  "panelTitle": "Central de Atendimento",
+  "panelText": "Escolha abaixo a categoria do atendimento para abrir um ticket.",
+  "categories": [
+    {
+      "id": "cat_1798587061299",
+      "name": "Teste",
+      "description": "Teste",
+      "parentId": "1550641742737309696",
+      "text": "teste"
+    }
+  ],
+  "staffRoleId": ""
+}
