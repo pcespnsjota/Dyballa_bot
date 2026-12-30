@@ -62,7 +62,8 @@ function configPanel() {
   );
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("ticket_publish").setLabel("Publicar painel").setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId("ticket_list_categories").setLabel("Ver categorias").setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder().setCustomId("ticket_list_categories").setLabel("Ver categorias").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId("ticket_remove_category").setLabel("Remover categoria").setStyle(ButtonStyle.Danger)
   );
   return { embeds: [embed], components: [row1, row2], ephemeral: true };
 }
@@ -122,6 +123,9 @@ client.on("interactionCreate", async interaction => {
     }
 
     if (interaction.isButton()) {
+      if (["ticket_add_category", "ticket_panel_text", "ticket_publish", "ticket_list_categories", "ticket_remove_category"].includes(interaction.customId) || interaction.customId.startsWith("ticket_remove_confirm:") || interaction.customId === "ticket_remove_cancel") {
+        if (!isAdmin(interaction)) return interaction.reply({ content: "Somente administradores podem gerenciar as categorias.", ephemeral: true });
+      }
       if (interaction.customId === "ticket_add_category") {
         const modal = new ModalBuilder().setCustomId("ticket_category_modal").setTitle("Adicionar categoria");
         const name = new TextInputBuilder().setCustomId("cat_name").setLabel("Nome (ex.: Suporte)").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(80);
@@ -149,6 +153,25 @@ client.on("interactionCreate", async interaction => {
         const text = config.categories.length ? config.categories.map((c, i) => `**${i + 1}. ${c.name}** — ${c.description}\nCanal pai: \`${c.parentId}\``).join("\n\n") : "Nenhuma categoria cadastrada.";
         return interaction.reply({ content: text.slice(0, 1900), ephemeral: true });
       }
+      if (interaction.customId === "ticket_remove_category") {
+        if (!config.categories.length) return interaction.reply({ content: "Não há categorias para remover.", ephemeral: true });
+        const menu = new StringSelectMenuBuilder()
+          .setCustomId("ticket_remove_select")
+          .setPlaceholder("Escolha a categoria que deseja remover")
+          .addOptions(config.categories.map(c => ({ label: c.name.slice(0, 100), description: (c.description || "Categoria de ticket").slice(0, 100), value: c.id })));
+        return interaction.reply({ content: "Selecione a categoria que deseja excluir:", components: [new ActionRowBuilder().addComponents(menu)], ephemeral: true });
+      }
+      if (interaction.customId.startsWith("ticket_remove_confirm:")) {
+        const categoryId = interaction.customId.slice("ticket_remove_confirm:".length);
+        const category = config.categories.find(c => c.id === categoryId);
+        if (!category) return interaction.update({ content: "Essa categoria já foi removida ou não existe mais.", components: [] });
+        config.categories = config.categories.filter(c => c.id !== categoryId);
+        saveConfig();
+        return interaction.update({ content: `🗑️ A categoria **${category.name}** foi removida com sucesso.`, components: [] });
+      }
+      if (interaction.customId === "ticket_remove_cancel") {
+        return interaction.update({ content: "Remoção cancelada.", components: [] });
+      }
       if (interaction.customId === "ticket_close") {
         await interaction.deferReply({ ephemeral: true });
         const messages = await fetchAllMessages(interaction.channel);
@@ -165,6 +188,18 @@ client.on("interactionCreate", async interaction => {
         setTimeout(() => interaction.channel.delete("Ticket encerrado; transcript salvo").catch(() => {}), 5000);
         return;
       }
+    }
+
+    if (interaction.isStringSelectMenu() && interaction.customId === "ticket_remove_select") {
+      if (!isAdmin(interaction)) return interaction.reply({ content: "Somente administradores podem remover categorias.", ephemeral: true });
+      const categoryId = interaction.values[0];
+      const category = config.categories.find(c => c.id === categoryId);
+      if (!category) return interaction.reply({ content: "Essa categoria não existe mais.", ephemeral: true });
+      const confirmRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`ticket_remove_confirm:${categoryId}`).setLabel("Confirmar remoção").setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId("ticket_remove_cancel").setLabel("Cancelar").setStyle(ButtonStyle.Secondary)
+      );
+      return interaction.reply({ content: `Tem certeza de que deseja remover **${category.name}**? Essa ação não pode ser desfeita.`, components: [confirmRow], ephemeral: true });
     }
 
     if (interaction.isStringSelectMenu() && interaction.customId === "ticket_category_select") {
