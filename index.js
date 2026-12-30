@@ -33,7 +33,20 @@ const commands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName("embed").setDescription("Criar e enviar um embed personalizado")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addStringOption(option =>
+      option.setName("titulo").setDescription("Título da embed").setRequired(true).setMaxLength(256))
+    .addStringOption(option =>
+      option.setName("descricao").setDescription("Texto da embed").setRequired(true).setMaxLength(4000))
+    .addStringOption(option =>
+      option.setName("cor").setDescription("Cor hexadecimal, ex.: #5865F2").setRequired(false).setMaxLength(7))
+    .addChannelOption(option =>
+      option.setName("canal").setDescription("Canal onde enviar (opcional)").setRequired(false)
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement))
+    .addAttachmentOption(option =>
+      option.setName("imagem").setDescription("Envie uma imagem do seu computador ou celular").setRequired(false))
+    .addAttachmentOption(option =>
+      option.setName("miniatura").setDescription("Imagem pequena no canto da embed (opcional)").setRequired(false)),
   new SlashCommandBuilder()
     .setName("transcripts").setDescription("Consultar os transcripts de tickets encerrados")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
@@ -100,20 +113,55 @@ client.on("interactionCreate", async interaction => {
       }
 
       if (interaction.commandName === "embed") {
-        const modal = new ModalBuilder().setCustomId("embed_modal").setTitle("Criar embed");
-        const title = new TextInputBuilder().setCustomId("embed_title").setLabel("Título").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(256);
-        const description = new TextInputBuilder().setCustomId("embed_description").setLabel("Texto do embed").setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(4000);
-        const color = new TextInputBuilder().setCustomId("embed_color").setLabel("Cor hexadecimal (ex.: #5865F2)").setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(7);
-        const imageUrl = new TextInputBuilder().setCustomId("embed_image").setLabel("URL da imagem (opcional)").setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(500).setPlaceholder("https://site.com/imagem.png");
-        const channelId = new TextInputBuilder().setCustomId("embed_channel").setLabel("ID do canal para enviar (vazio = aqui)").setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(25);
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(title),
-          new ActionRowBuilder().addComponents(description),
-          new ActionRowBuilder().addComponents(color),
-          new ActionRowBuilder().addComponents(imageUrl),
-          new ActionRowBuilder().addComponents(channelId)
-        );
-        return interaction.showModal(modal);
+        const title = interaction.options.getString("titulo", true);
+        const description = interaction.options.getString("descricao", true);
+        let color = (interaction.options.getString("cor") || "#5865F2").trim();
+        if (!/^#?[0-9a-fA-F]{6}$/.test(color)) {
+          return interaction.reply({ content: "Cor inválida. Use um hexadecimal, como #5865F2.", ephemeral: true });
+        }
+        color = parseInt(color.replace("#", ""), 16);
+
+        const target = interaction.options.getChannel("canal") || interaction.channel;
+        const image = interaction.options.getAttachment("imagem");
+        const thumbnail = interaction.options.getAttachment("miniatura");
+
+        const isImage = attachment =>
+          !attachment || (
+            attachment.contentType?.startsWith("image/") ||
+            /\.(png|jpe?g|gif|webp|avif)$/i.test(attachment.name || "")
+          );
+
+        if (!isImage(image) || !isImage(thumbnail)) {
+          return interaction.reply({
+            content: "O arquivo enviado não parece ser uma imagem. Use PNG, JPG, GIF, WEBP ou outro formato de imagem.",
+            ephemeral: true
+          });
+        }
+
+        if (!target?.isTextBased() || !target.send) {
+          return interaction.reply({ content: "Não encontrei um canal de texto válido.", ephemeral: true });
+        }
+
+        const embed = new EmbedBuilder()
+          .setColor(color)
+          .setTitle(title)
+          .setDescription(description)
+          .setTimestamp();
+
+        if (image) embed.setImage(image.url);
+        if (thumbnail) embed.setThumbnail(thumbnail.url);
+
+        const mentionTokens = [...new Set(
+          `${title}\n${description}`.match(/<@!?\d+>|<@&\d+>|@everyone|@here/g) || []
+        )];
+
+        await target.send({
+          content: mentionTokens.length ? mentionTokens.join(" ") : undefined,
+          embeds: [embed],
+          allowedMentions: { parse: ["users", "roles", "everyone"] }
+        });
+
+        return interaction.reply({ content: `Embed enviada em ${target}!`, ephemeral: true });
       }
 
       if (interaction.commandName === "transcripts") {
@@ -260,34 +308,7 @@ client.on("interactionCreate", async interaction => {
         await channel.send({ embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] });
         return interaction.reply({ content: `Painel publicado em ${channel}!`, ephemeral: true });
       }
-      if (interaction.customId === "embed_modal") {
-        const title = interaction.fields.getTextInputValue("embed_title");
-        const description = interaction.fields.getTextInputValue("embed_description");
-        let color = interaction.fields.getTextInputValue("embed_color").trim() || "#5865F2";
-        if (!/^#?[0-9a-fA-F]{6}$/.test(color)) return interaction.reply({ content: "Cor inválida. Use um hexadecimal, como #5865F2.", ephemeral: true });
-        color = parseInt(color.replace("#", ""), 16);
-        const imageUrl = interaction.fields.getTextInputValue("embed_image").trim();
-        if (imageUrl && !/^https?:\/\/.+\.(?:png|jpe?g|gif|webp)(?:[?#].*)?$/i.test(imageUrl)) {
-          return interaction.reply({ content: "URL de imagem inválida. Use um link direto HTTPS/HTTP para PNG, JPG, GIF ou WEBP.", ephemeral: true });
-        }
-        const channelId = interaction.fields.getTextInputValue("embed_channel").trim();
-        const channel = channelId ? await interaction.guild.channels.fetch(channelId).catch(() => null) : interaction.channel;
-        if (!channel?.isTextBased() || !channel.send) return interaction.reply({ content: "Não encontrei um canal de texto válido.", ephemeral: true });
-        const embed = new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp();
-        if (imageUrl) embed.setImage(imageUrl);
-        // Menções dentro de embeds são exibidas, mas não disparam notificações no Discord.
-        // Repetimos os tokens no conteúdo da mensagem para que as marcações funcionem.
-        const mentionTokens = [...new Set(
-          `${title}\n${description}`.match(/<@!?\d+>|<@&\d+>|@everyone|@here/g) || []
-        )];
 
-        await channel.send({
-          content: mentionTokens.length ? mentionTokens.join(" ") : undefined,
-          embeds: [embed],
-          allowedMentions: { parse: ["users", "roles", "everyone"] }
-        });
-        return interaction.reply({ content: `Embed enviado em ${channel}!`, ephemeral: true });
-      }
     }
   } catch (error) {
     console.error(error);
